@@ -1,0 +1,7 @@
+#!/bin/sh
+# Optional: clean legacy MobileSubstrate-path leftovers from older versions of this tweak.
+for d in /var/jb/Library/MobileSubstrate/DynamicLibraries /Library/MobileSubstrate/DynamicLibraries; do
+    [ -d "$d" ] || continue
+    rm -f "$d/MyTweak.dylib" "$d/MyTweak.plist" 2>/dev/null || true
+done
+exit 0
