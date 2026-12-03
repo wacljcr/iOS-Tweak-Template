@@ -1,0 +1,3 @@
+#!/bin/sh
+# Keep install passive; the user can respring manually from the app.
+exit 0
