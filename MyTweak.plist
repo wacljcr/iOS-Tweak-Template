@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<!-- 默认全局注入（com.apple.UIKit 覆盖所有 App + SpringBoard）。
+		     只需桌面：换成 com.apple.springboard；只注入某 App：换成该 App 的 bundle id。 -->
+		<key>Bundles</key>
+		<array>
+			<string>com.apple.UIKit</string>
+		</array>
+	</dict>
+</dict>
+</plist>
