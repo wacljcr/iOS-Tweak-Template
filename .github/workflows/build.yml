@@ -1,0 +1,152 @@
+name: Build MyTweak (Theos, arm64 + arm64e)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Theos dependencies
+        run: brew install ldid dpkg xz perl || true
+
+      - name: Install Theos and iPhoneOS 14.5 SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          export THEOS="$HOME/theos"
+          "$THEOS/bin/update-theos"
+          mkdir -p "$THEOS/sdks"
+          gh release download -R theos/sdks -p 'iPhoneOS14.5.sdk.tar.xz' -D /tmp
+          tar -xJf /tmp/iPhoneOS14.5.sdk.tar.xz -C "$THEOS/sdks"
+          ln -sf "$THEOS/sdks/iPhoneOS14.5.sdk" "$THEOS/sdks/iPhoneOS14.0.sdk"
+          test -f "$THEOS/sdks/iPhoneOS14.5.sdk/System/Library/PrivateFrameworks/Preferences.framework/Preferences.tbd"
+
+      - name: Build with Theos (surface errors)
+        run: |
+          set -o pipefail
+          export THEOS="$HOME/theos"
+          make clean || true
+          if ! make 2>&1 | tee "$PWD/build.log"; then
+            echo '=== BUILD FAILED ==='
+            grep -nE 'error:|Undefined symbols|referenced from|duplicate symbol|ld: |No such file' "$PWD/build.log" | head -40 || true
+            grep -E 'error:|Undefined symbols|referenced from|duplicate symbol' "$PWD/build.log" | head -25 | sed 's/^/::error::/' || true
+            exit 1
+          fi
+          DYLIB=$(find .theos -name 'MyTweak.dylib' -type f 2>/dev/null | head -1)
+          PANE_BIN=$(find .theos -path '*MyTweakPrefs.bundle/MyTweakPrefs' -type f 2>/dev/null | head -1)
+          test -n "$DYLIB" && test -f "$DYLIB" || { echo '::error::dylib not found'; exit 1; }
+          test -n "$PANE_BIN" && test -f "$PANE_BIN" || { echo '::error::pane not found'; exit 1; }
+          echo "DYLIB=$DYLIB" >> "$GITHUB_ENV"
+          echo "PANE_BIN=$PANE_BIN" >> "$GITHUB_ENV"
+          lipo -info "$DYLIB"; lipo -info "$PANE_BIN"
+          lipo -info "$DYLIB" | grep -q arm64e
+          lipo -info "$PANE_BIN" | grep -q arm64e
+          otool -L "$PANE_BIN" | grep -q 'Preferences.framework/Preferences'
+
+      - name: Upload build log (always, for debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Generate pane icons
+        run: |
+          set -euo pipefail
+          BUNDLE='layout/Library/PreferenceBundles/MyTweakPrefs.bundle'
+          python3 - "$BUNDLE" <<'PY'
+          import sys, zlib, struct, os
+          root=sys.argv[1]
+          def make(path,n):
+              raw=b''.join(b'\0'+b''.join(bytes((48,112,226,255)) if (x-n/2)**2+(y-n/2)**2 < (n*.40)**2 else bytes((0,0,0,0)) for x in range(n)) for y in range(n))
+              def chunk(t,d):
+                  c=t+d
+                  return struct.pack('>I',len(d))+c+struct.pack('>I',zlib.crc32(c)&0xffffffff)
+              open(path,'wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b''))
+          for name,size in [('icon.png',29),('icon@2x.png',58),('icon@3x.png',87)]: make(os.path.join(root,name),size)
+          PY
+          for f in icon.png icon@2x.png icon@3x.png; do test -s "$BUNDLE/$f" || { echo "::error::missing $f"; exit 1; }; done
+
+      - name: Sign slices and reassemble
+        run: |
+          set -euo pipefail
+          for BIN in "$DYLIB" "$PANE_BIN"; do
+            for ARCH in arm64 arm64e; do
+              lipo -thin "$ARCH" "$BIN" -output "$BIN.$ARCH"
+              ldid -S "$BIN.$ARCH"
+            done
+            lipo -create "$BIN.arm64" "$BIN.arm64e" -output "$BIN.fat"
+            mv "$BIN.fat" "$BIN"
+            lipo -info "$BIN" | grep -q arm64e
+          done
+          COUNT=$(strings "$DYLIB" | grep -Eic 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder' || true)
+          echo "forbidden selector count=$COUNT"
+          test "$COUNT" -eq 0
+
+      - name: Package rootless and roothide debs
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          PKGID=$(grep '^Package:' control | awk '{print $2}')
+          VER=$(grep '^Version:' control | awk '{print $2}')
+          pack() {
+            ARCH="$1"; STAGE="stage_$ARCH"; rm -rf "$STAGE"
+            mkdir -p "$STAGE/DEBIAN" "$STAGE/var/jb/usr/lib/TweakInject"
+            PANE="$STAGE/var/jb/Library/PreferenceBundles/MyTweakPrefs.bundle"
+            mkdir -p "$STAGE/var/jb/Library/PreferenceLoader/Preferences" "$PANE"
+            cp "$DYLIB" "$STAGE/var/jb/usr/lib/TweakInject/MyTweak.dylib"
+            cp MyTweak.plist "$STAGE/var/jb/usr/lib/TweakInject/MyTweak.plist"
+            cp -R layout/Library/PreferenceBundles/MyTweakPrefs.bundle/. "$PANE/"
+            cp "$PANE_BIN" "$PANE/MyTweakPrefs"
+            cp layout/Library/PreferenceLoader/Preferences/MyTweakEntry.plist "$STAGE/var/jb/Library/PreferenceLoader/Preferences/"
+            cp control "$STAGE/DEBIAN/control"
+            sed -i '' "s/^Architecture:.*/Architecture: $ARCH/" "$STAGE/DEBIAN/control"
+            cp layout/DEBIAN/preinst "$STAGE/DEBIAN/preinst"
+            cp layout/DEBIAN/postinst "$STAGE/DEBIAN/postinst"
+            printf '#!/bin/sh\nexit 0\n' > "$STAGE/DEBIAN/postrm"
+            chmod 0755 "$STAGE/DEBIAN/preinst" "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/postrm"
+            plutil -lint "$PANE/Info.plist" "$PANE/Root.plist" >/dev/null
+            PRINCIPAL=$(plutil -extract NSPrincipalClass raw "$PANE/Info.plist")
+            DETAIL=$(plutil -extract entry.detail raw "$STAGE/var/jb/Library/PreferenceLoader/Preferences/MyTweakEntry.plist")
+            test "$PRINCIPAL" = "$DETAIL"
+            test -f "$PANE/MyTweakPrefs"
+            otool -L "$PANE/MyTweakPrefs" | grep -q 'Preferences.framework/Preferences'
+            OUT="packages/${PKGID}_${VER}_${ARCH}.deb"
+            dpkg-deb --root-owner-group -Zgzip -z9 -b "$STAGE" "$OUT"
+            MEMBERS=$(ar -t "$OUT" | tr '\n' ' ')
+            echo "$MEMBERS"
+            test "$MEMBERS" = 'debian-binary control.tar.gz data.tar.gz '
+            dpkg-deb --contents "$OUT" | grep -E 'TweakInject/MyTweak|MyTweakPrefs.bundle|MyTweakEntry' | head
+            shasum -a 256 "$OUT"
+          }
+          pack iphoneos-arm64
+          pack iphoneos-arm64e
+
+      - name: Upload debs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyTweak-debs
+          path: packages/*.deb
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PKGID=$(grep '^Package:' control | awk '{print $2}')
+          VER=$(grep '^Version:' control | awk '{print $2}')
+          gh release create "v${VER}" packages/*.deb \
+            --title "MyTweak v${VER}" \
+            --notes 'Theos build (FloatingURL layout). FAT arm64+arm64e; arm64 rootless + arm64e roothide. Install manually, then respring.' \
+            || gh release upload "v${VER}" packages/*.deb --clobber
