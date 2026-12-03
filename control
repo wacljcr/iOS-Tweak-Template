@@ -1,0 +1,9 @@
+Package: com.example.MyTweak
+Name: MyTweak
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Depends: mobilesubstrate (>= 0.9.7000) | ellekit, preferenceloader
+Maintainer: Built by GitHub Actions
+Description: My tweak built from iOS-Tweak-Template.
+Installed-Size: 128
+Section: Tweaks
