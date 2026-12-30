@@ -44,12 +44,15 @@ def check_macho(path):
     if magic == 0xCAFEBABE:
         nfat = struct.unpack_from(">I", data, 4)[0]
         slices = {}
+        raw_subtypes = []
         for i in range(nfat):
             cputype, cpusub, off, size, _ = struct.unpack_from(">IIIII", data, 8 + i * 20)
-            slices[(cputype, cpusub)] = off
+            raw_subtypes.append(hex(cpusub))
+            # 屏蔽 capability 高位，0x80000002 的基础 subtype 仍然是 arm64e (2)。
+            slices[(cputype, cpusub & 0x00FFFFFF)] = off
         has64 = (0x0100000C, 0) in slices
         has64e = (0x0100000C, 2) in slices
-        print(f"  {os.path.basename(path)}: fat slices arm64={has64} arm64e={has64e}")
+        print(f"  {os.path.basename(path)}: fat slices arm64={has64} arm64e={has64e} raw_subtypes={raw_subtypes}")
         if not (has64 and has64e):
             failures.append(f"{path}: not dual-slice")
             return
