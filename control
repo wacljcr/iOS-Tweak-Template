@@ -1,9 +1,9 @@
-Package: com.example.MyTweak
-Name: MyTweak
-Version: 1.0.0
+Package: com.minis.smoketweak
+Name: Minis DualArch Smoke Test
+Version: 1.0.1
 Architecture: iphoneos-arm64
 Depends: mobilesubstrate (>= 0.9.7000) | ellekit, preferenceloader
 Maintainer: Built by GitHub Actions
-Description: My tweak built from iOS-Tweak-Template.
+Description: No-op tweak used to verify arm64 and arm64e deb slices.
 Installed-Size: 128
 Section: Tweaks
