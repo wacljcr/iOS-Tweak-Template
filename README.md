@@ -7,6 +7,19 @@
 
 ---
 
+## 🔄 2026-12-30 完善记录
+
+这次完善没动模板的核心结构（macOS + Theos + iPhoneOS14.5 SDK + TweakInject，都是已验证的），只补了 4 个缺口：
+
+1. **排队**：加了 `concurrency` + `cancel-in-progress`——同一个分支同时只跑一次构建，新 push 会取消前面排队/在跑的旧构建，只编最新代码，连续 push 不会堆起来
+2. **验包门**：新增 `.github/scripts/verify.py`，打包完、发 Release **之前**自动跑：两个 deb 都在、control 架构和文件名一致、dylib 和面板程序都是 FAT 双切片、arm64e 切片是新格式（chained fixups，没有旧的 `LC_DYLD_INFO_ONLY`）、没有 load-time 的 libsubstrate/libroothide 链接。任何一项不过就标红，Release 不发，你下载到的只能是通过验证的包
+3. **省分钟数**：`paths-ignore: ['**.md']`（只改文档不触发构建）+ `timeout-minutes: 30`（防跑死一直烧 macOS 分钟数，macOS 跑 1 分钟扣 10 分钟额度）
+4. **`Installed-Size` 重算**：打包时按实际内容重算，不再用 control 里写死的 128
+
+验证过：`verify.py` 在已验证的 ZiggyDiag 1.0.3 双包上跑出 VERIFY OK；在 MusicNotes 2.0.0 上正确报出服务端 dylib 的 load-time libsubstrate 链接（已知风险点，见上）。
+
+---
+
 ## ⚡ 快速开始（3 步出 deb）
 
 1. **改名**：全局替换 `MyTweak` → 你的插件名（如 `CoolTweak`），`com.example` → 你的域名（如 `com.yourname`）

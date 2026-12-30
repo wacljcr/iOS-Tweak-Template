@@ -4,13 +4,24 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+    # 只改文档不触发构建，省 macOS 分钟数
+    paths-ignore: ['**.md']
 
 permissions:
   contents: write
 
+# 排队问题的解法：同一个分支同时只跑一次构建，
+# 新 push 会把前面还在排队/正在跑的旧构建取消掉，只编最新的代码。
+# 连续 push 几次也不会堆起来。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    # 防跑死：超时自动停，别一直烧 macOS 分钟数（macOS 跑 1 分钟扣 10 分钟额度）
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -111,6 +122,9 @@ jobs:
             cp layout/Library/PreferenceLoader/Preferences/MyTweakEntry.plist "$STAGE/var/jb/Library/PreferenceLoader/Preferences/"
             cp control "$STAGE/DEBIAN/control"
             sed -i '' "s/^Architecture:.*/Architecture: $ARCH/" "$STAGE/DEBIAN/control"
+            # Installed-Size 按实际打包内容重算（control 里写死的 128 是错的）
+            SZ=$(find "$STAGE" -type f ! -path '*/DEBIAN/*' -exec stat -f%z {} + | awk '{s+=$1} END {print int(s/1024)+1}')
+            sed -i '' "s/^Installed-Size:.*/Installed-Size: $SZ/" "$STAGE/DEBIAN/control"
             cp layout/DEBIAN/preinst "$STAGE/DEBIAN/preinst"
             cp layout/DEBIAN/postinst "$STAGE/DEBIAN/postinst"
             printf '#!/bin/sh\nexit 0\n' > "$STAGE/DEBIAN/postrm"
@@ -131,6 +145,11 @@ jobs:
           }
           pack iphoneos-arm64
           pack iphoneos-arm64e
+
+      - name: Verify debs are dual-slice (gate before release)
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/verify.py packages/*.deb
 
       - name: Upload debs
         if: always()
